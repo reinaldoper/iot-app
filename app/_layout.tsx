@@ -1,24 +1,67 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
-import { Stack } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Stack, useRouter, useSegments } from 'expo-router';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StatusBar } from 'expo-status-bar';
-import 'react-native-reanimated';
+import { useAuthStore } from '../store/authStore';
+import { authService } from '../services/authService';
+import { Colors } from '../constants/theme';
+import { api } from '@/services/api';
 
-import { useColorScheme } from '@/hooks/use-color-scheme';
 
-export const unstable_settings = {
-  anchor: '(tabs)',
-};
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { retry: 1, staleTime: 30000 },
+  },
+});
+
+function RouteGuard() {
+  const { isAuthenticated, setUser } = useAuthStore();
+  const segments = useSegments();
+  const router = useRouter();
+  const [userLoaded, setUserLoaded] = useState(false);
+
+  useEffect(() => {
+    async function restoreSession() {
+      const user = await authService.getStoredUser();
+
+      if (user) {
+        try {
+          await api.get('/api/plan');
+          setUser(user);
+        } catch (e) {
+          await authService.logout();
+        }
+      }
+
+      setUserLoaded(true);
+    }
+
+    restoreSession();
+  }, [setUser]);
+
+  useEffect(() => {
+    if (!userLoaded) return;
+
+    const inAuthGroup = segments?.[0] === '(auth)';
+
+    if (!isAuthenticated && !inAuthGroup) {
+      router.replace('/(auth)/login');
+    } else if (isAuthenticated && inAuthGroup) {
+      router.replace('/(tabs)');
+    }
+  }, [userLoaded, isAuthenticated, segments, router]);
+
+  if (!userLoaded) return null;
+
+  return null;
+}
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
-
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <Stack>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
-      </Stack>
-      <StatusBar style="auto" />
-    </ThemeProvider>
+    <QueryClientProvider client={queryClient}>
+      <StatusBar style="light" backgroundColor={Colors.background.primary} />
+      <RouteGuard />
+      <Stack screenOptions={{ headerShown: false }} />
+    </QueryClientProvider>
   );
 }
